@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import html
-import ctypes
 import logging
 import os
-import queue
 import re
 import sys
 import threading
@@ -17,6 +15,7 @@ import wave
 from pathlib import Path
 from typing import Callable, Optional
 
+from audio_output import WindowsWavePlayer, resolve_audio_output
 from speech_metrics import SpeechMetricsRecorder
 
 
@@ -103,169 +102,6 @@ def prepare_text_for_speech(text: str, natural_reading: bool = True) -> str:
     return cleaned.lstrip(". ").strip()
 
 
-class _WindowsMciWavePlayer:
-    """Small Windows WAV player with pause and seek support."""
-
-    def __init__(self) -> None:
-        self.alias = f"writingtoolsazure{os.getpid()}"
-        self._lock = threading.RLock()
-        self._open = False
-        self._paused = False
-        self._owner_thread_id: Optional[int] = None
-        self._control_requests: queue.Queue[dict] = queue.Queue()
-
-    def _command(self, command: str, result_size: int = 0) -> str:
-        buffer = ctypes.create_unicode_buffer(result_size) if result_size else None
-        error = ctypes.windll.winmm.mciSendStringW(
-            command, buffer, result_size, None
-        )
-        if error:
-            message = ctypes.create_unicode_buffer(256)
-            ctypes.windll.winmm.mciGetErrorStringW(error, message, len(message))
-            raise RuntimeError(f"Windows audio control failed: {message.value or error}")
-        return buffer.value if buffer is not None else ""
-
-    def play(self, audio_path: Path) -> None:
-        with self._lock:
-            self.stop()
-            # MCI string aliases belong to the thread that opens them. All
-            # later playback commands must be executed by this same thread.
-            self._owner_thread_id = threading.get_ident()
-            # Also close any stale alias left by an interrupted prior process.
-            try:
-                self._command(f"close {self.alias}")
-            except Exception:
-                pass
-            self._command(f'open "{audio_path}" type waveaudio alias {self.alias}')
-            self._open = True
-            self._command(f"set {self.alias} time format milliseconds")
-            self._command(f"play {self.alias}")
-            self._paused = False
-
-    def stop(self) -> None:
-        with self._lock:
-            is_owner = self._owner_thread_id in (None, threading.get_ident())
-            if is_owner:
-                # Issue cleanup commands even when our flag is stale. MCI
-                # keeps playback in the system mixer independently of this
-                # object's state, so skipping cleanup can leave audio running.
-                for command in (
-                    f"stop {self.alias}",
-                    f"reset {self.alias}",
-                    f"close {self.alias}",
-                ):
-                    try:
-                        self._command(command)
-                    except Exception:
-                        logging.debug(
-                            "Azure MCI cleanup command failed: %s",
-                            command,
-                            exc_info=True,
-                        )
-            self._open = False
-            self._paused = False
-            if is_owner:
-                self._owner_thread_id = None
-                self._finish_pending_controls_locked()
-
-    def toggle_pause(self) -> bool:
-        with self._lock:
-            if not self._open:
-                return False
-            if self._owner_thread_id == threading.get_ident():
-                return self._toggle_pause_locked()
-        return bool(self._submit_control("toggle_pause", default=False))
-
-    def seek_relative(self, milliseconds: int) -> None:
-        with self._lock:
-            if not self._open:
-                return
-            if self._owner_thread_id == threading.get_ident():
-                self._seek_relative_locked(milliseconds)
-                return
-        self._submit_control("seek_relative", milliseconds, default=None)
-
-    def is_finished(self) -> bool:
-        with self._lock:
-            self._process_control_requests_locked()
-            if not self._open:
-                return True
-            return self._command(f"status {self.alias} mode", 64).lower() == "stopped"
-
-    def _toggle_pause_locked(self) -> bool:
-        mode = self._command(f"status {self.alias} mode", 64).lower()
-        if mode == "paused" or self._paused:
-            self._command(f"play {self.alias}")
-            self._paused = False
-            logging.info("Azure Read Aloud resumed")
-        elif mode == "playing":
-            self._command(f"pause {self.alias}")
-            self._paused = True
-            logging.info("Azure Read Aloud paused")
-        return self._paused
-
-    def _seek_relative_locked(self, milliseconds: int) -> None:
-        position = int(self._command(f"status {self.alias} position", 64))
-        length = int(self._command(f"status {self.alias} length", 64))
-        target = max(0, min(length, position + milliseconds))
-        self._command(f"seek {self.alias} to {target}")
-        # MCI changes the device mode to "stopped" after seek. Restart from
-        # the new position, then restore paused state when the user sought
-        # while paused so the playback loop does not mistake it for EOF.
-        self._command(f"play {self.alias}")
-        if self._paused:
-            self._command(f"pause {self.alias}")
-        logging.info(
-            "Azure Read Aloud seeked from %d ms to %d ms", position, target
-        )
-
-    def _submit_control(self, action: str, value=None, default=None):
-        """Run a control on the MCI owner thread and return its result."""
-        request = {
-            "action": action,
-            "value": value,
-            "event": threading.Event(),
-            "result": default,
-            "error": None,
-        }
-        self._control_requests.put(request)
-        if not request["event"].wait(timeout=1.0):
-            logging.error("Timed out waiting for Azure playback control: %s", action)
-            return default
-        if request["error"] is not None:
-            raise request["error"]
-        return request["result"]
-
-    def _process_control_requests_locked(self) -> None:
-        """Execute button requests on the thread that opened the MCI alias."""
-        while True:
-            try:
-                request = self._control_requests.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                if not self._open:
-                    request["result"] = False
-                elif request["action"] == "toggle_pause":
-                    request["result"] = self._toggle_pause_locked()
-                elif request["action"] == "seek_relative":
-                    self._seek_relative_locked(int(request["value"]))
-            except Exception as exc:
-                request["error"] = exc
-            finally:
-                request["event"].set()
-
-    def _finish_pending_controls_locked(self) -> None:
-        """Release any button handlers still waiting when playback closes."""
-        while True:
-            try:
-                request = self._control_requests.get_nowait()
-            except queue.Empty:
-                return
-            request["result"] = False
-            request["event"].set()
-
-
 class AzureSpeechService:
     """Synthesize speech through the Azure Speech REST endpoint."""
 
@@ -293,7 +129,7 @@ class AzureSpeechService:
         self.audio_dir = Path(local_app_data) / "Writing Tools" / "azure-speech"
         self._state_lock = threading.Lock()
         self._request_id = 0
-        self._player = _WindowsMciWavePlayer() if sys.platform.startswith("win") else None
+        self._player = WindowsWavePlayer() if sys.platform.startswith("win") else None
         self._navigation_lock = threading.Lock()
         self._active_request_id: Optional[int] = None
         self._sentences: list[str] = []
@@ -335,6 +171,8 @@ class AzureSpeechService:
             if not sys.platform.startswith("win"):
                 raise RuntimeError("Azure Read Aloud is currently available on Windows only.")
 
+            output_id = self.config.get("read_aloud_output_device", "")
+            resolve_audio_output(output_id)
             speech_key, region = self._credentials()
             if not speech_key:
                 raise RuntimeError(
@@ -472,7 +310,7 @@ class AzureSpeechService:
                     continue
 
                 total_audio_seconds += audio["duration"]
-                self._player.play(audio["path"])
+                self._player.play(audio["path"], output_id=output_id)
                 if playback_started is None:
                     playback_started = time.perf_counter()
                     record["first_chunk_synthesis_ms"] = audio["synthesis_ms"]
@@ -541,13 +379,6 @@ class AzureSpeechService:
             self._requested_sentence = None
         if self._player is not None:
             self._player.stop()
-        if sys.platform.startswith("win"):
-            try:
-                import winsound
-
-                winsound.PlaySound(None, 0)
-            except Exception:
-                logging.debug("No active Azure Read Aloud playback", exc_info=True)
 
     def toggle_pause(self) -> bool:
         return self._player.toggle_pause() if self._player is not None else False
@@ -590,7 +421,9 @@ class AzureSpeechService:
             self._player.stop()
         return normalized
 
-    def test_connection(self, key: str, region: str, voice: Optional[str] = None) -> None:
+    def test_connection(
+        self, key: str, region: str, voice: Optional[str] = None, *, output_id: Optional[str] = None
+    ) -> None:
         """Synthesize and play the selected voice, raising on any connection error."""
         if not sys.platform.startswith("win"):
             raise RuntimeError("Azure Read Aloud is currently available on Windows only.")
@@ -599,27 +432,31 @@ class AzureSpeechService:
         if not key:
             raise RuntimeError("Enter an Azure Speech resource key first.")
 
-        import winsound
-
+        selected_output = (
+            self.config.get("read_aloud_output_device", "") if output_id is None else output_id
+        )
+        resolve_audio_output(selected_output)
         output_path = self.audio_dir / "connection-test.wav"
         selected_voice = self._normalize_english_voice(voice)
         voice_name = next(
             (name for name, voice_id in self.ENGLISH_VOICES if voice_id == selected_voice),
             "selected voice",
         )
-        self._synthesize(
-            f"Hello. This is {voice_name}. This is how I will sound when reading English text.",
-            key,
-            region,
-            output_path,
-            selected_voice,
-        )
-        winsound.PlaySound(
-            str(output_path),
-            # Playback is synchronous when SND_ASYNC is omitted. Python 3.11
-            # does not expose a separate SND_SYNC constant.
-            winsound.SND_FILENAME | winsound.SND_NODEFAULT,
-        )
+        player = WindowsWavePlayer()
+        try:
+            self._synthesize(
+                f"Hello. This is {voice_name}. This is how I will sound when reading English text.",
+                key,
+                region,
+                output_path,
+                selected_voice,
+            )
+            player.play(output_path, output_id=selected_output)
+            while not player.is_finished():
+                time.sleep(0.05)
+        finally:
+            player.stop()
+            output_path.unlink(missing_ok=True)
 
     def _credentials(self) -> tuple[str, str]:
         settings = self.config.get("azure_speech", {})

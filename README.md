@@ -87,6 +87,22 @@ Aside from being the only Windows/Linux program like Apple's Writing Tools, and 
 
 **PS: Go to Writing Tools' Settings (from its tray icon at the bottom right of the taskbar) to enable starting Writing Tools on boot.**
 
+#### Choose your Read Aloud audio output
+
+On Windows, open **Settings > AI Provider > Read Aloud > Audio output** to choose
+**Windows default output** or a specific headset or speaker. Select **Refresh audio
+outputs** after connecting a device. **Test audio output** plays a short local
+chime through the highlighted device before you save; it needs no internet, API
+key, or speech credits. It stops any current Read Aloud playback.
+
+If you hear the chime in the right device, save Settings. Read Aloud and **Test
+selected voice** use that output; the voice test also honors an unsaved output
+selection and still requires Azure credentials. Windows default follows Windows'
+default sound setting. A saved specific device that is disconnected produces an
+error instead of silently playing through another speaker. Reconnect it and
+refresh, or select a different output. The currently exposed Read Aloud provider
+is Azure Speech; this setting does not change Windows-wide sound preferences.
+
 ### **🐧 Linux (work-in-progress)**:
 [Run it from the source code](https://github.com/theJayTea/WritingTools/blob/main/README's%20Linked%20Content/To%20Run%20Writing%20Tools%20Directly%20from%20the%20Source%20Code.md)
 

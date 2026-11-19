@@ -16,4 +16,11 @@ Use this before delivering a new build or release.
 
 Verify the packaged application visibly opens Settings from both the tray menu and the popup's Manage pinned text command. The finalizer must launch this interactive app with normal window mode, not hidden window mode.
 
+For audio-output changes, open **Settings > AI Provider > Read Aloud**, refresh
+outputs, choose a device, and play **Test audio output**. Confirm that the local
+chime uses the selected device without Azure credentials, that saving/reopening
+preserves the selection, and that Read Aloud and the selected-voice test use the
+same output. A disconnected specific device must report an error rather than
+silently switching to the Windows default.
+
 If anything changes in the build flow, update `docs/build-and-release-windows.md` at the same time.

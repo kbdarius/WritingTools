@@ -20,6 +20,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QHBoxLayout, QRadioButton, QScrollArea
 
 from ui.AutostartManager import AutostartManager
+from ui.AudioOutputWidget import AudioOutputWidget
 from ui.CopilotSetupWidget import CopilotSetupWidget
 from ui.CustomPopupWindow import (
     CustomPopupWindow,
@@ -249,6 +250,7 @@ class SettingsWindow(QtWidgets.QWidget):
         self.azure_speech_key_input = None
         self.azure_speech_region_input = None
         self.azure_voice_dropdown = None
+        self.audio_output = None
         self.natural_reading_checkbox = None
         self.azure_test_button = None
         self.azure_usage_button = None
@@ -787,6 +789,14 @@ class SettingsWindow(QtWidgets.QWidget):
         )
         content_layout.addWidget(read_aloud_intro)
 
+        self.audio_output = AudioOutputWidget(
+            self.app.config,
+            self.app.cancel_read_aloud,
+            can_test=lambda: not self._validation_in_progress,
+        )
+        self.audio_output.test_running_changed.connect(self._audio_test_running_changed)
+        content_layout.addWidget(self.audio_output)
+
         speed_row = QHBoxLayout()
         speed_row.addWidget(QtWidgets.QLabel(_("Reading speed:")))
         self.read_aloud_speed_dropdown = NoWheelComboBox()
@@ -1212,13 +1222,16 @@ class SettingsWindow(QtWidgets.QWidget):
         self._start_provider_validation(provider, provider.get_pending_config(), apply_after=False)
 
     def test_azure_speech(self):
-        if self._validation_in_progress:
+        if self._validation_in_progress or self.audio_output.is_testing():
             return
         key = self.azure_speech_key_input.text().strip()
         region = self.azure_speech_region_input.text().strip()
         voice = self.azure_voice_dropdown.currentData()
         voice_name = self.azure_voice_dropdown.currentText()
+        output_id = self.audio_output.selected_id()
+        self.app.cancel_read_aloud()
         self._validation_in_progress = True
+        self.audio_output.setEnabled(False)
         self.azure_test_button.setEnabled(False)
         self.save_button.setEnabled(False)
         self.validation_label.setText(
@@ -1231,7 +1244,7 @@ class SettingsWindow(QtWidgets.QWidget):
 
         def worker():
             try:
-                self.app.azure_speech.test_connection(key, region, voice)
+                self.app.azure_speech.test_connection(key, region, voice, output_id=output_id)
                 success = True
                 message = f"{voice_name} test completed successfully."
             except Exception as exc:
@@ -1381,6 +1394,7 @@ class SettingsWindow(QtWidgets.QWidget):
     @QtCore.Slot(bool, str)
     def _finish_azure_speech_test(self, success, message):
         self._validation_in_progress = False
+        self.audio_output.setEnabled(True)
         self.azure_test_button.setEnabled(True)
         self.save_button.setEnabled(True)
         self.validation_label.setText(message)
@@ -1389,8 +1403,15 @@ class SettingsWindow(QtWidgets.QWidget):
         )
         self.validation_label.show()
 
+    @QtCore.Slot(bool)
+    def _audio_test_running_changed(self, running):
+        enabled = not running and not self._validation_in_progress
+        self.save_button.setEnabled(enabled)
+        self.azure_test_button.setEnabled(enabled)
+        self.provider_test_button.setEnabled(enabled)
+
     def _start_provider_validation(self, provider, config, apply_after, options=None):
-        if self._validation_in_progress:
+        if self._validation_in_progress or self.audio_output.is_testing():
             return
         self._validation_in_progress = True
         self._validation_apply_after = apply_after
@@ -1449,6 +1470,8 @@ class SettingsWindow(QtWidgets.QWidget):
 
     def save_settings(self):
         """Validate changed AI settings, then save all settings."""
+        if self.audio_output.is_testing() or self._validation_in_progress:
+            return
         options = None if self.providers_only else self._build_updated_options()
         if not self.providers_only and options is None:
             return
@@ -1473,6 +1496,8 @@ class SettingsWindow(QtWidgets.QWidget):
             self.app.save_options(options)
 
         self.app.config['locale'] = 'en'
+        self.app.config['read_aloud_output_device'] = self.audio_output.selected_id()
+        self.app.config['read_aloud_output_name'] = self.audio_output.selected_name()
 
         if not self.providers_only:
             self.app.config['shortcut'] = self.shortcut_input.text()
