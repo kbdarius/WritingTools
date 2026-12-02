@@ -29,6 +29,7 @@ class ResponseWindowIconTests(unittest.TestCase):
     def test_response_window_loads_icons_from_frozen_bundle_resources(self):
         app = SimpleNamespace(
             followup_response_signal=FakeSignal(),
+            followup_error_signal=FakeSignal(),
             show_settings=lambda: None,
         )
         bundle_root = Path(__file__).resolve().parents[1]
@@ -53,7 +54,7 @@ class ResponseWindowIconTests(unittest.TestCase):
             "Copy latest rewrite",
             "Read Aloud",
             "Insert latest rewrite at cursor",
-            "Send follow-up question",
+            "Send follow-up or revision request",
         ):
             with self.subTest(tooltip=tooltip):
                 self.assertIn(tooltip, buttons)

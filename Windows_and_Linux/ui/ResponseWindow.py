@@ -312,6 +312,7 @@ class ResponseWindow(QtWidgets.QWidget):
         self.chat_area = None
         self.chat_history = []
         self._followup_signal_connected = False
+        self._followup_error_signal_connected = False
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
 
         # Setup thinking animation with full range of dots
@@ -325,6 +326,8 @@ class ResponseWindow(QtWidgets.QWidget):
         logging.debug('Connecting response signals')
         self.app.followup_response_signal.connect(self.handle_followup_response)
         self._followup_signal_connected = True
+        self.app.followup_error_signal.connect(self.handle_followup_error)
+        self._followup_error_signal_connected = True
         logging.debug('Response signals connected')
 
         # Set initial size for "Thinking..." state
@@ -476,7 +479,7 @@ class ResponseWindow(QtWidgets.QWidget):
         bottom_bar = QtWidgets.QHBoxLayout()
         
         self.input_field = QtWidgets.QLineEdit()
-        self.input_field.setPlaceholderText(_("Ask a follow-up question")+'...')
+        self.input_field.setPlaceholderText(_("Ask a follow-up or request changes")+'...')
         self.input_field.setStyleSheet(f"""
             QLineEdit {{
                 padding: 8px;
@@ -504,7 +507,7 @@ class ResponseWindow(QtWidgets.QWidget):
             }}
         """)
         send_button.setFixedSize(self.input_field.sizeHint().height(), self.input_field.sizeHint().height())
-        send_button.setToolTip(_("Send follow-up question"))
+        send_button.setToolTip(_("Send follow-up or revision request"))
         send_button.clicked.connect(self.send_message)
         bottom_bar.addWidget(send_button)
         
@@ -769,6 +772,16 @@ class ResponseWindow(QtWidgets.QWidget):
         
         # Update window height
         QtCore.QTimer.singleShot(100, self._adjust_window_height)
+
+    @Slot(str)
+    def handle_followup_error(self, message):
+        """Show a request failure without adding it to AI conversation history."""
+        if message:
+            self.loading_label.setVisible(False)
+            self.chat_area.add_message(message)
+        self.stop_thinking_animation()
+        self.input_field.setEnabled(True)
+        QtCore.QTimer.singleShot(100, self._adjust_window_height)
         
     def send_message(self):
         """Send a new message/question"""
@@ -808,6 +821,12 @@ class ResponseWindow(QtWidgets.QWidget):
             except (RuntimeError, TypeError):
                 pass
             self._followup_signal_connected = False
+        if self._followup_error_signal_connected:
+            try:
+                self.app.followup_error_signal.disconnect(self.handle_followup_error)
+            except (RuntimeError, TypeError):
+                pass
+            self._followup_error_signal_connected = False
         self.thinking_timer.stop()
 
         # Save zoom factor to main config

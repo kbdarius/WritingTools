@@ -31,6 +31,16 @@ from update_checker import UpdateChecker
 from ui.UIUtils import resource_path
 from ui.window_visibility import ensure_native_window_visible
 from version import APP_DISPLAY_NAME, APP_VERSION
+
+
+FOLLOWUP_SYSTEM_INSTRUCTION = (
+    "Use the conversation to respond to the latest user message. The latest assistant "
+    "message is the current response. If the user requests a change, revision, removal, "
+    "or tone adjustment, return the complete revised response only. Apply the feedback to "
+    "the latest assistant response, preserve content the user did not ask to change, and "
+    "do not add commentary about the revision. If the user asks a question instead, answer "
+    "it directly using the conversation context."
+)
 from word_speech import WordSpeechService
 
 _ = gettext.gettext
@@ -96,6 +106,7 @@ class WritingToolApp(QtWidgets.QApplication):
     show_message_signal = Signal(str, str)  # a signal for showing message boxes
     hotkey_triggered_signal = Signal()
     followup_response_signal = Signal(str)
+    followup_error_signal = Signal(str)
     speech_status_signal = Signal(str)
     speech_error_signal = Signal(str)
 
@@ -1595,6 +1606,15 @@ class WritingToolApp(QtWidgets.QApplication):
     This implementation is a bit convoluted, but it allows us to manage chat history & model roles across both providers! :3
     """
 
+    @staticmethod
+    def _prepare_followup_history(response_window, question):
+        """Return one request snapshot with the latest user message exactly once."""
+        history = [dict(message) for message in response_window.chat_history]
+        latest_question = {"role": "user", "content": question}
+        if not history or history[-1] != latest_question:
+            history.append(latest_question)
+        return history
+
     def process_followup_question(self, response_window, question):
         """
         Process a follow-up question in the chat window.
@@ -1609,17 +1629,11 @@ class WritingToolApp(QtWidgets.QApplication):
                     self.show_message_signal.emit('Error', 'Chat history not found')
                     return
 
-                # Add current question to chat history
-                response_window.chat_history.append({
-                    "role": "user",
-                    "content": question
-                })
+                # ResponseWindow records the visible user message before calling us.
+                # Build an immutable request snapshot and avoid sending it twice.
+                history = self._prepare_followup_history(response_window, question)
                 
-                # Get chat history
-                history = response_window.chat_history.copy()
-                
-                # System instruction based on original option
-                system_instruction = "You are a helpful AI assistant. Provide clear and direct responses, maintaining the same format and style as your previous responses. If appropriate, use Markdown formatting to make your response more readable."
+                system_instruction = FOLLOWUP_SYSTEM_INSTRUCTION
                 
                 logging.debug('Sending request to AI provider')
                 
@@ -1669,13 +1683,15 @@ class WritingToolApp(QtWidgets.QApplication):
                         return_response=True
                     )
 
+                if not isinstance(response_text, str) or not response_text.strip():
+                    logging.warning('AI provider returned no follow-up response')
+                    self.followup_error_signal.emit(
+                        "The AI did not return a revised response. Your previous response is unchanged."
+                    )
+                    return
+
+                response_text = response_text.strip()
                 logging.debug(f'Got response of length: {len(response_text)}')
-                
-                # Add response to chat history
-                response_window.chat_history.append({
-                    "role": "assistant",
-                    "content": response_text
-                })
                 
                 # Emit response via signal
                 self.followup_response_signal.emit(response_text)
@@ -1685,10 +1701,14 @@ class WritingToolApp(QtWidgets.QApplication):
 
                 if "Resource has been exhausted" in str(e):
                     self.show_message_signal.emit('Error - Rate Limit Hit', 'Whoops! You\'ve hit the per-minute rate limit of the Gemini API. Please try again in a few moments.\n\nIf this happens often, simply switch to a Gemini model with a higher usage limit in Settings.')
-                    self.followup_response_signal.emit("Sorry, an error occurred while processing your question.")
+                    self.followup_error_signal.emit(
+                        "The AI could not complete that request. Your previous response is unchanged."
+                    )
                 else:
                     self.show_message_signal.emit('Error', f'An error occurred: {e}')
-                    self.followup_response_signal.emit("Sorry, an error occurred while processing your question.")
+                    self.followup_error_signal.emit(
+                        "The AI could not complete that request. Your previous response is unchanged."
+                    )
 
         # Start the thread
         threading.Thread(target=process_thread, daemon=True).start()
