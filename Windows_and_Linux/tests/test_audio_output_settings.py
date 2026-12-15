@@ -126,13 +126,20 @@ class AudioOutputSettingsTests(unittest.TestCase):
         self.widget.refresh()
         self.assertFalse(self.widget.test_button.isEnabled())
 
-        self.enumerate.return_value = list(reversed(self.devices))
+        def reconnect():
+            self.stop.assert_called_once_with()
+            self.enumerate.return_value = list(reversed(self.devices))
+            return True
+
         with (
             patch("ui.AudioOutputWidget.threading.Thread", side_effect=immediate_thread),
+            patch("ui.AudioOutputWidget.cycle_bluetooth", side_effect=reconnect) as cycle,
+            patch("ui.AudioOutputWidget.time.sleep"),
             patch("ui.AudioOutputWidget.play_test_sound") as play,
         ):
             self.widget.reset_button.click()
         self.stop.assert_called_once_with()
+        cycle.assert_called_once_with()
         play.assert_called_once_with("headset-id")
         self.assertEqual(self.widget.selected_id(), "headset-id")
         self.assertEqual(self.config["read_aloud_output_device"], "speakers-id")
@@ -142,12 +149,31 @@ class AudioOutputSettingsTests(unittest.TestCase):
     def test_reset_does_not_play_on_default_when_headset_is_missing(self):
         self.widget.output_dropdown.setCurrentIndex(2)
         self.enumerate.return_value = [self.devices[0]]
-        with patch("ui.AudioOutputWidget.play_test_sound") as play:
+        with (
+            patch("ui.AudioOutputWidget.threading.Thread", side_effect=immediate_thread),
+            patch("ui.AudioOutputWidget.cycle_bluetooth", return_value=False),
+            patch("ui.AudioOutputWidget.play_test_sound") as play,
+            self.assertLogs(level="ERROR"),
+        ):
             self.widget.reset_button.click()
         self.stop.assert_called_once_with()
         play.assert_not_called()
         self.assertEqual(self.widget.selected_id(), "headset-id")
         self.assertIn("unavailable", self.widget.status.text())
+
+    def test_reset_reports_bluetooth_restore_failure_without_playing(self):
+        with (
+            patch("ui.AudioOutputWidget.threading.Thread", side_effect=immediate_thread),
+            patch("ui.AudioOutputWidget.cycle_bluetooth", side_effect=RuntimeError(
+                "Could not turn Bluetooth back on. Turn it on in Windows Settings."
+            )),
+            patch("ui.AudioOutputWidget.play_test_sound") as play,
+            self.assertLogs(level="ERROR"),
+        ):
+            self.widget.reset_button.click()
+        play.assert_not_called()
+        self.assertIn("Turn it on in Windows Settings", self.widget.status.text())
+        self.assertTrue(self.widget.reset_button.isEnabled())
 
     def test_other_connection_test_blocks_audio_test_without_stopping_speech(self):
         self.widget._can_test = lambda: False

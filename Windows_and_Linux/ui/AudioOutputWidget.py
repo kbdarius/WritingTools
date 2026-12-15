@@ -2,12 +2,15 @@
 
 import logging
 import threading
+import time
 
+import darkdetect
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent
 
 from aiprovider import NoWheelComboBox
 from audio_output import list_audio_outputs, play_test_sound
+from bluetooth_reset import cycle_bluetooth
 
 _ = lambda x: x
 
@@ -32,6 +35,7 @@ class AudioOutputWidget(QtWidgets.QWidget):
         self._stop_speech = stop_speech
         self._can_test = can_test or (lambda: True)
         self._testing = False
+        self._resetting = False
         self._restore_reset_focus = False
         self._devices = []
         self._saved_id = config.get("read_aloud_output_device", "")
@@ -62,12 +66,34 @@ class AudioOutputWidget(QtWidgets.QWidget):
         self.test_button.clicked.connect(self.test_output)
         buttons.addWidget(self.test_button)
         layout.addLayout(buttons)
-        self.reset_button = QtWidgets.QPushButton(_("Reset Read Aloud audio"))
+        self.reset_button = QtWidgets.QPushButton(_("Reset Bluetooth and Read Aloud audio"))
         self.reset_button.setAccessibleDescription(
-            _("Stop Read Aloud, refresh devices, and play a test chime on the selected output.")
+            _("Briefly disconnect Bluetooth accessories, then reopen the selected audio output.")
         )
         self.reset_button.clicked.connect(self.reset_output)
-        layout.addWidget(self.reset_button, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.reset_button)
+        dark = darkdetect.isDark()
+        surface, ink = ("#303b49", "#f5f8ff") if dark else ("#f0f5fc", "#192f49")
+        hover = "#414f61" if dark else "#dfeaf9"
+        for button in (self.refresh_button, self.test_button, self.reset_button):
+            primary = button is self.reset_button
+            button.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {'#175eb1' if primary else surface};
+                    color: {'white' if primary else ink};
+                    border: 2px solid {'#538ecb' if primary else '#71839a'};
+                    border-radius: 6px; padding: 8px 12px; font-weight: 600;
+                }}
+                QPushButton:hover {{ background-color: {'#124b90' if primary else hover}; }}
+                QPushButton:focus {{ border-color: {'#f4d35e' if primary or dark else '#17437b'}; }}
+                QPushButton:disabled {{
+                    background-color: {'#292d33' if dark else '#edf0f4'};
+                    color: {'#a7b0be' if dark else '#5c6875'}; border-color: #8794a4;
+                }}
+            """)
+        reset_note = QtWidgets.QLabel(_("Reset briefly disconnects all Bluetooth accessories."))
+        reset_note.setWordWrap(True)
+        layout.addWidget(reset_note)
         self.status = AudioStatusLabel()
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -169,26 +195,35 @@ class AudioOutputWidget(QtWidgets.QWidget):
             logging.error("Could not stop Read Aloud: %s", exc, exc_info=True)
             self.status.announce(_("Could not stop Read Aloud: %s") % exc)
             return
-        if reset:
-            # A headset can reappear under a different Windows device index.
-            # Keep the user's endpoint ID; never substitute the default output.
-            self.refresh()
-            if not self.test_button.isEnabled():
-                self.status.announce(self.status.text())
-                return
-            output_name = self.selected_name()
-
         self._testing = True
+        self._resetting = reset
         self._restore_reset_focus = reset and self.reset_button.hasFocus()
         self.output_dropdown.setEnabled(False)
         self.refresh_button.setEnabled(False)
         self.test_button.setEnabled(False)
         self.reset_button.setEnabled(False)
-        self.status.announce(_("Playing a short chime on %s...") % output_name)
+        self.status.announce(
+            _("Resetting Bluetooth and waiting for audio to reconnect…")
+            if reset else _("Playing a short chime on %s...") % output_name
+        )
         self.test_running_changed.emit(True)
 
         def worker():
+            cycled = False
             try:
+                if reset:
+                    cycled = cycle_bluetooth()
+                    if cycled:
+                        # Let Windows re-establish the headset profile and default route.
+                        time.sleep(5)
+                    deadline = time.monotonic() + (15 if cycled and output_id else 0)
+                    while not any(
+                        not output_id or device.id.casefold() == output_id.casefold()
+                        for device in list_audio_outputs()
+                    ):
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(_("The selected audio output is unavailable."))
+                        time.sleep(0.5)
                 play_test_sound(output_id)
                 success = True
                 message = _(
@@ -198,10 +233,13 @@ class AudioOutputWidget(QtWidgets.QWidget):
                     message = _(
                         "Audio reopened on %s. If you heard the chime, try Read Aloud again."
                     ) % output_name
+                    message = (_("Bluetooth was restarted. ") if cycled else
+                               _("No active Bluetooth radio was found. ")) + message
             except Exception as exc:
                 logging.error("Audio output test failed: %s", exc, exc_info=True)
                 success = False
-                message = _("Audio output test failed: %s") % exc
+                message = (_("Audio reset failed: %s") if reset else
+                           _("Audio output test failed: %s")) % exc
             try:
                 self.test_finished.emit(success, message)
             except RuntimeError:
@@ -215,7 +253,11 @@ class AudioOutputWidget(QtWidgets.QWidget):
         self.output_dropdown.setEnabled(True)
         self.refresh_button.setEnabled(True)
         self.reset_button.setEnabled(True)
-        self._selection_changed()
+        if self._resetting:
+            self.refresh()
+        else:
+            self._selection_changed()
+        self._resetting = False
         if self._restore_reset_focus and self.status.hasFocus():
             self.reset_button.setFocus()
         self._restore_reset_focus = False
