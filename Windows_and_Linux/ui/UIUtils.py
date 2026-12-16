@@ -72,6 +72,15 @@ class ThemeBackground(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, True)
         if self.theme == 'gradient':
             if self.is_popup:
+                # Keep popup content legible even when the image is missing,
+                # partially transparent, or visually blends into the desktop.
+                painter.setBrush(QtGui.QColor(35, 45, 58) if colorMode == 'dark'
+                                 else QtGui.QColor(247, 249, 252))
+                painter.setPen(QtCore.Qt.PenStyle.NoPen)
+                painter.drawRoundedRect(
+                    QtCore.QRectF(0.5, 0.5, self.width() - 1, self.height() - 1),
+                    self.border_radius, self.border_radius
+                )
                 background_image = QtGui.QPixmap(resource_path('background_popup_dark.png' if colorMode == 'dark' else 'background_popup.png'))
             else:
                 background_image = QtGui.QPixmap(resource_path('background_dark.png' if colorMode == 'dark' else 'background.png'))
@@ -81,6 +90,16 @@ class ThemeBackground(QtWidgets.QWidget):
             painter.setClipPath(path)
 
             painter.drawPixmap(self.rect(), background_image)
+            if self.is_popup:
+                painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                painter.setPen(QtGui.QPen(
+                    QtGui.QColor(150, 165, 184) if colorMode == 'dark'
+                    else QtGui.QColor(77, 96, 120), 1.5
+                ))
+                painter.drawRoundedRect(
+                    QtCore.QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5),
+                    self.border_radius, self.border_radius
+                )
         else:
             if colorMode == 'dark':
                 color = QtGui.QColor(35, 35, 35)  # Dark mode color

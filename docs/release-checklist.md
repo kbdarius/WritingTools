@@ -24,3 +24,11 @@ same output. A disconnected specific device must report an error rather than
 silently switching to the Windows default.
 
 If anything changes in the build flow, update `docs/build-and-release-windows.md` at the same time.
+
+For Bluetooth recovery changes, use a connected headset or speaker and verify
+the recovery asks which output to target, waits for that output to disappear
+after Bluetooth is turned off, then repeatedly refreshes until the same output
+returns after Bluetooth is restored. Verify that the test sound is routed to
+that output and the user is asked whether it was audible. A negative answer
+must offer a retry with longer waits. Do not claim successful recovery based
+only on Bluetooth radio state or a successful audio API call.

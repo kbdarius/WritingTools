@@ -10,7 +10,7 @@ from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent
 
 from aiprovider import NoWheelComboBox
 from audio_output import list_audio_outputs, play_test_sound
-from bluetooth_reset import cycle_bluetooth
+from bluetooth_reset import bluetooth_is_enabled, set_bluetooth_enabled
 
 _ = lambda x: x
 
@@ -29,6 +29,8 @@ class AudioStatusLabel(QtWidgets.QLabel):
 class AudioOutputWidget(QtWidgets.QWidget):
     test_finished = QtCore.Signal(bool, str)
     test_running_changed = QtCore.Signal(bool)
+    reset_progress = QtCore.Signal(str)
+    reset_devices = QtCore.Signal(object)
 
     def __init__(self, config, stop_speech, parent=None, can_test=None):
         super().__init__(parent)
@@ -113,6 +115,8 @@ class AudioOutputWidget(QtWidgets.QWidget):
         layout.addWidget(note)
         self.output_dropdown.currentIndexChanged.connect(self._selection_changed)
         self.test_finished.connect(self._finish_test)
+        self.reset_progress.connect(self.status.announce)
+        self.reset_devices.connect(self._show_reset_devices)
         self.refresh(initial=True)
 
     def selected_id(self):
@@ -189,6 +193,17 @@ class AudioOutputWidget(QtWidgets.QWidget):
             return
         output_id = self.selected_id()
         output_name = self.selected_name()
+        if reset:
+            selection = self._choose_reset_output()
+            if selection is None:
+                return
+            output_id, output_name = selection
+            if not output_id:
+                self.status.announce(_("Choose a specific headset or speaker before starting Bluetooth recovery."))
+                return
+            chosen_index = self.output_dropdown.findData(output_id)
+            if chosen_index >= 0:
+                self.output_dropdown.setCurrentIndex(chosen_index)
         try:
             self._stop_speech()
         except Exception as exc:
@@ -203,38 +218,23 @@ class AudioOutputWidget(QtWidgets.QWidget):
         self.test_button.setEnabled(False)
         self.reset_button.setEnabled(False)
         self.status.announce(
-            _("Resetting Bluetooth and waiting for audio to reconnect…")
+            _("Starting Bluetooth recovery for %s…") % output_name
             if reset else _("Playing a short chime on %s...") % output_name
         )
         self.test_running_changed.emit(True)
 
         def worker():
-            cycled = False
             try:
                 if reset:
-                    cycled = cycle_bluetooth()
-                    if cycled:
-                        # Let Windows re-establish the headset profile and default route.
-                        time.sleep(5)
-                    deadline = time.monotonic() + (15 if cycled and output_id else 0)
-                    while not any(
-                        not output_id or device.id.casefold() == output_id.casefold()
-                        for device in list_audio_outputs()
-                    ):
-                        if time.monotonic() >= deadline:
-                            raise RuntimeError(_("The selected audio output is unavailable."))
-                        time.sleep(0.5)
+                    self._recover_bluetooth_output(output_id, output_name, attempt=1)
+                    message = _("The test sound played on %s. Tell me whether you heard it.") % output_name
+                    self.test_finished.emit(True, message)
+                    return
                 play_test_sound(output_id)
                 success = True
                 message = _(
                     "Test sound finished on %s. If you heard the chime in the correct output, save Settings."
                 ) % output_name
-                if reset:
-                    message = _(
-                        "Audio reopened on %s. If you heard the chime, try Read Aloud again."
-                    ) % output_name
-                    message = (_("Bluetooth was restarted. ") if cycled else
-                               _("No active Bluetooth radio was found. ")) + message
             except Exception as exc:
                 logging.error("Audio output test failed: %s", exc, exc_info=True)
                 success = False
@@ -247,13 +247,129 @@ class AudioOutputWidget(QtWidgets.QWidget):
 
         threading.Thread(target=worker, daemon=True, name="WritingToolsAudioTest").start()
 
+    def _choose_reset_output(self):
+        try:
+            devices = list_audio_outputs()
+        except (OSError, RuntimeError) as exc:
+            self.status.announce(_("Could not list audio outputs: %s") % exc)
+            return None
+        if not devices:
+            self.status.announce(_("No connected audio outputs found. Connect the headset and refresh before recovery."))
+            return None
+
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(_("Choose the headset or speaker to recover"))
+        dialog.setModal(True)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        prompt = QtWidgets.QLabel(_(
+            "Select the exact headset or sound output you want Writing Tools to find again. "
+            "Bluetooth will briefly disconnect all Bluetooth accessories."
+        ))
+        prompt.setWordWrap(True)
+        layout.addWidget(prompt)
+        combo = QtWidgets.QComboBox(dialog)
+        combo.setAccessibleName(_("Output to recover"))
+        combo.setAccessibleDescription(_(
+            "Select the output to recover. Continuing briefly disconnects every Bluetooth accessory."
+        ))
+        combo.setMinimumWidth(340)
+        prompt.setBuddy(combo)
+        for device in devices:
+            combo.addItem(device.name, device.id)
+        selected = self.selected_id()
+        selected_index = combo.findData(selected)
+        combo.setCurrentIndex(selected_index if selected_index >= 0 else 0)
+        layout.addWidget(combo)
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+            parent=dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return combo.currentData(), combo.currentText()
+
+    def _recover_bluetooth_output(self, output_id, output_name, *, attempt):
+        slower = attempt > 1
+        off_wait = 7 if slower else 3
+        poll_interval = 3 if slower else 1.5
+        if not bluetooth_is_enabled():
+            raise RuntimeError(_("Bluetooth is already off. Turn it on in Windows, refresh audio outputs, then retry."))
+        bluetooth_may_be_off = True
+        try:
+            self.reset_progress.emit(_("Turning Bluetooth off for %s…") % output_name)
+            set_bluetooth_enabled(False)
+            disconnect_deadline = time.monotonic() + 30
+            consecutive_missing = 0
+            first_disconnect_poll = True
+            while time.monotonic() < disconnect_deadline:
+                time.sleep(off_wait if first_disconnect_poll else poll_interval)
+                first_disconnect_poll = False
+                devices = list_audio_outputs()
+                self.reset_devices.emit(devices)
+                if any(device.id.casefold() == output_id.casefold() for device in devices):
+                    consecutive_missing = 0
+                    self.reset_progress.emit(_("Waiting for %s to disappear from audio outputs…") % output_name)
+                else:
+                    consecutive_missing += 1
+                if consecutive_missing >= 2:
+                    self.reset_progress.emit(_("%s is no longer listed. Turning Bluetooth back on…") % output_name)
+                    break
+            if consecutive_missing < 2:
+                raise RuntimeError(_("Windows still lists %s after Bluetooth was turned off. Recovery stopped before testing.") % output_name)
+
+            set_bluetooth_enabled(True)
+            bluetooth_may_be_off = False
+            self.reset_progress.emit(_("Bluetooth is back on. Waiting for %s to appear in audio outputs…") % output_name)
+            reconnect_deadline = time.monotonic() + 90
+            consecutive_matches = 0
+            while time.monotonic() < reconnect_deadline:
+                time.sleep(poll_interval)
+                devices = list_audio_outputs()
+                self.reset_devices.emit(devices)
+                if any(device.id.casefold() == output_id.casefold() for device in devices):
+                    consecutive_matches += 1
+                    if consecutive_matches >= 2:
+                        break
+                else:
+                    consecutive_matches = 0
+            if consecutive_matches < 2:
+                raise RuntimeError(_("%s did not return to audio outputs within 90 seconds.") % output_name)
+            self.reset_progress.emit(_("%s is available. Playing the test sound…") % output_name)
+            play_test_sound(output_id)
+        finally:
+            if bluetooth_may_be_off:
+                set_bluetooth_enabled(True)
+
+    @QtCore.Slot(object)
+    def _show_reset_devices(self, devices):
+        output_id = self.selected_id()
+        output_name = self.selected_name()
+        self._devices = devices
+        blocker = QtCore.QSignalBlocker(self.output_dropdown)
+        self.output_dropdown.clear()
+        self.output_dropdown.addItem(_("Windows default output"), "")
+        for device in devices:
+            self.output_dropdown.addItem(device.name, device.id)
+        index = self.output_dropdown.findData(output_id)
+        if index < 0:
+            self.output_dropdown.addItem(_("%s (not currently available)") % output_name, output_id)
+            index = self.output_dropdown.count() - 1
+            self.output_dropdown.setItemData(index, output_name, QtCore.Qt.ItemDataRole.UserRole + 1)
+        self.output_dropdown.setCurrentIndex(index)
+        del blocker
+
     @QtCore.Slot(bool, str)
     def _finish_test(self, success, message):
+        was_reset = self._resetting
         self._testing = False
         self.output_dropdown.setEnabled(True)
         self.refresh_button.setEnabled(True)
         self.reset_button.setEnabled(True)
-        if self._resetting:
+        if was_reset:
             self.refresh()
         else:
             self._selection_changed()
@@ -263,3 +379,56 @@ class AudioOutputWidget(QtWidgets.QWidget):
         self._restore_reset_focus = False
         self.status.announce(message)
         self.test_running_changed.emit(False)
+        if was_reset and success:
+            heard = QtWidgets.QMessageBox.question(
+                self,
+                _("Did you hear the test sound?"),
+                _("Did you hear the test sound in %s?") % self.selected_name(),
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.No,
+            )
+            if heard == QtWidgets.QMessageBox.StandardButton.Yes:
+                self.status.announce(_("Great. Bluetooth recovery is complete. Save Settings if you want Read Aloud to use this output, then try it again."))
+            else:
+                retry = QtWidgets.QMessageBox.question(
+                    self,
+                    _("Try a slower Bluetooth recovery?"),
+                    _("Would you like to repeat the recovery with longer waits between disconnecting, reconnecting, and refreshing audio outputs?"),
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No,
+                )
+                if retry == QtWidgets.QMessageBox.StandardButton.Yes:
+                    self._start_slow_retry()
+                else:
+                    self.status.announce(_("Recovery stopped. You can run it again when you are ready."))
+
+    def _start_slow_retry(self):
+        output_id = self.selected_id()
+        output_name = self.selected_name()
+        if not output_id:
+            self.status.announce(_("The selected audio output is no longer available. Refresh and select it before retrying."))
+            return
+        try:
+            self._stop_speech()
+        except Exception as exc:
+            logging.error("Could not stop Read Aloud before retry: %s", exc, exc_info=True)
+            self.status.announce(_("Could not stop Read Aloud: %s") % exc)
+            return
+        self._testing = True
+        self._resetting = True
+        self.output_dropdown.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.test_button.setEnabled(False)
+        self.reset_button.setEnabled(False)
+        self.test_running_changed.emit(True)
+        self.status.announce(_("Repeating recovery with longer waits for %s…") % output_name)
+
+        def worker():
+            try:
+                self._recover_bluetooth_output(output_id, output_name, attempt=2)
+                self.test_finished.emit(True, _("The test sound played on %s. Tell me whether you heard it.") % output_name)
+            except Exception as exc:
+                logging.error("Slow Bluetooth audio recovery failed: %s", exc, exc_info=True)
+                self.test_finished.emit(False, _("Audio recovery failed: %s") % exc)
+
+        threading.Thread(target=worker, daemon=True, name="WritingToolsAudioRetry").start()

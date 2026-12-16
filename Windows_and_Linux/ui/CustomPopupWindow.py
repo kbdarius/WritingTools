@@ -988,6 +988,8 @@ class CustomPopupWindow(QtWidgets.QWidget):
         logging.debug('Setting up CustomPopupWindow UI')
         self.setWindowFlags(QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint)
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
+        self.setStyleSheet("QWidget#popupShell { background: transparent; }")
+        self.setObjectName("popupShell")
         self.setWindowTitle(APP_DISPLAY_NAME)
         self._drag_active = False
         self._drag_offset = QtCore.QPoint()
@@ -1022,18 +1024,22 @@ class CustomPopupWindow(QtWidgets.QWidget):
         if os.path.exists(pencil_icon):
             self.edit_button.setIcon(QtGui.QIcon(pencil_icon))
         # Reduced size to keep the popup compact.
-        self.edit_button.setFixedSize(22, 22)
+        self.edit_button.setAccessibleName(_("Edit popup buttons"))
+        self.edit_button.setFixedSize(28, 28)
         self.edit_button.setStyleSheet(f"""
             QPushButton {{
-                background-color: transparent;
-                border: none;
+                background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+                color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
+                border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
                 border-radius: 6px;
                 padding: 0px;
                 margin-top: 1px;
             }}
             QPushButton:hover {{
-                background-color: {'#333' if colorMode=='dark' else '#ebebeb'};
+                background-color: {'#3a4c61' if colorMode=='dark' else '#e5edf7'};
             }}
+            QPushButton:focus {{ border: 2px solid {'#f4d35e' if colorMode=='dark' else '#17437b'}; }}
+            QPushButton:pressed {{ background-color: {'#18222e' if colorMode=='dark' else '#d5e2f1'}; }}
         """)
         self.edit_button.setToolTip(_("Edit popup buttons or manage pinned text"))
         self.edit_button.clicked.connect(self.show_pencil_menu)
@@ -1046,17 +1052,20 @@ class CustomPopupWindow(QtWidgets.QWidget):
         )
         if os.path.exists(list_icon):
             self.list_button.setIcon(QtGui.QIcon(list_icon))
-        self.list_button.setFixedSize(22, 22)
+        self.list_button.setAccessibleName(_("Choose pinned text to paste"))
+        self.list_button.setFixedSize(28, 28)
         self.list_button.setStyleSheet(f"""
             QPushButton {{
-                background-color: transparent;
-                border: none;
+                background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+                color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
+                border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
                 border-radius: 6px;
                 padding: 0px;
             }}
             QPushButton:hover {{
-                background-color: {'#333' if colorMode=='dark' else '#ebebeb'};
+                background-color: {'#3a4c61' if colorMode=='dark' else '#e5edf7'};
             }}
+            QPushButton:focus {{ border: 2px solid {'#f4d35e' if colorMode=='dark' else '#17437b'}; }}
         """)
         self.list_button.setToolTip(_("Choose pinned text to paste"))
         self.list_button.clicked.connect(self.show_pinned_text_picker)
@@ -1065,7 +1074,10 @@ class CustomPopupWindow(QtWidgets.QWidget):
         # The label "Drag to rearrange" (BOLD as requested)
         self.drag_label = QLabel("Drag to rearrange")
         self.drag_label.setStyleSheet(f"""
-            color: {'#fff' if colorMode=='dark' else '#333'};
+            color: {'#fff' if colorMode=='dark' else '#172b4d'};
+            background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+            border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
+            border-radius: 5px;
             font-size: 11px;
             font-weight: bold; /* <--- BOLD TEXT */
         """)
@@ -1076,7 +1088,10 @@ class CustomPopupWindow(QtWidgets.QWidget):
 
         version_label = QLabel(f"v{APP_VERSION}")
         version_label.setStyleSheet(f"""
-            color: {'#aaa' if colorMode=='dark' else '#666'};
+            color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
+            background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+            border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
+            border-radius: 4px;
             font-size: 9px;
             font-weight: bold;
             padding-top: 1px;
@@ -1085,7 +1100,7 @@ class CustomPopupWindow(QtWidgets.QWidget):
         version_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         top_bar.addWidget(version_label, 0, Qt.AlignVCenter | Qt.AlignRight)
 
-        # The "Reset" button (edit-mode only) - also 24x24
+        # The "Reset" button (edit-mode only).
         self.reset_button = QPushButton()
         reset_icon_path = resource_path(
             'icons',
@@ -1094,17 +1109,20 @@ class CustomPopupWindow(QtWidgets.QWidget):
         if os.path.exists(reset_icon_path):
             self.reset_button.setIcon(QtGui.QIcon(reset_icon_path))
         self.reset_button.setText("")
-        self.reset_button.setFixedSize(22, 22)
+        self.reset_button.setAccessibleName(_("Reset popup buttons to defaults"))
+        self.reset_button.setFixedSize(28, 28)
         self.reset_button.setStyleSheet(f"""
             QPushButton {{
-                background-color: transparent;
-                border: none;
+                background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+                color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
+                border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
                 border-radius: 6px;
                 padding: 0px;
             }}
             QPushButton:hover {{
-                background-color: {'#333' if colorMode=='dark' else '#ebebeb'};
+                background-color: {'#3a4c61' if colorMode=='dark' else '#e5edf7'};
             }}
+            QPushButton:focus {{ border: 2px solid {'#f4d35e' if colorMode=='dark' else '#17437b'}; }}
         """)
         self.reset_button.clicked.connect(self.on_reset_clicked)
         self.reset_button.hide()
@@ -1112,20 +1130,22 @@ class CustomPopupWindow(QtWidgets.QWidget):
 
         # Close button block:
         self.close_button = QPushButton("×")
-        self.close_button.setFixedSize(22, 22)
+        self.close_button.setAccessibleName(_("Close popup"))
+        self.close_button.setFixedSize(28, 28)
         self.close_button.setStyleSheet(f"""
             QPushButton {{
-                background-color: transparent;
-                color: {'#fff' if colorMode=='dark' else '#333'};
+                background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+                color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
                 font-size: 18px;
                 font-weight: bold; /* bold text */
-                border: none;
+                border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
                 border-radius: 6px;
                 padding: 0px;
             }}
             QPushButton:hover {{
-                background-color: {'#333' if colorMode=='dark' else '#ebebeb'};
+                background-color: {'#3a4c61' if colorMode=='dark' else '#e5edf7'};
             }}
+            QPushButton:focus {{ border: 2px solid {'#f4d35e' if colorMode=='dark' else '#17437b'}; }}
         """)
         self.close_button.clicked.connect(self.close)
         top_bar.addStretch(1)
@@ -1314,7 +1334,18 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 copy_button.setIcon(QtGui.QIcon(copy_icon))
             copy_button.setIconSize(QtCore.QSize(18, 18))
             copy_button.setToolTip(_("Copy selected text"))
+            copy_button.setAccessibleName(_("Copy selected text"))
             copy_button.setFixedSize(30, 30)
+            copy_button.setStyleSheet(f"""
+                QToolButton {{
+                    background-color: {'#263343' if colorMode=='dark' else '#f7f9fc'};
+                    color: {'#ffffff' if colorMode=='dark' else '#172b4d'};
+                    border: 1px solid {'#8292a6' if colorMode=='dark' else '#596b80'};
+                    border-radius: 6px; padding: 3px;
+                }}
+                QToolButton:hover {{ background-color: {'#3a4c61' if colorMode=='dark' else '#e5edf7'}; }}
+                QToolButton:focus {{ border: 2px solid {'#f4d35e' if colorMode=='dark' else '#17437b'}; }}
+            """)
             copy_button.clicked.connect(lambda: self.copy_selected_text(copy_button))
             row_layout.addWidget(copy_button)
 
@@ -1500,6 +1531,20 @@ class CustomPopupWindow(QtWidgets.QWidget):
             return
 
         menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {'#1f2937' if colorMode == 'dark' else '#ffffff'};
+                color: {'#f8fafc' if colorMode == 'dark' else '#172b4d'};
+                border: 1px solid {'#8292a6' if colorMode == 'dark' else '#596b80'};
+                padding: 4px;
+            }}
+            QMenu::item {{ padding: 7px 24px; min-height: 22px; }}
+            QMenu::item:selected {{
+                background-color: {'#3a4c61' if colorMode == 'dark' else '#dce9f8'};
+                color: {'#ffffff' if colorMode == 'dark' else '#10233c'};
+            }}
+            QMenu::item:disabled {{ color: {'#aeb9c7' if colorMode == 'dark' else '#64748b'}; }}
+        """)
         try:
             edit_actions = menu.addAction(_("Edit popup buttons"))
             manage_pinned = menu.addAction(_("Manage pinned text"))
@@ -1516,6 +1561,20 @@ class CustomPopupWindow(QtWidgets.QWidget):
 
     def show_pinned_text_picker(self):
         menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {'#1f2937' if colorMode == 'dark' else '#ffffff'};
+                color: {'#f8fafc' if colorMode == 'dark' else '#172b4d'};
+                border: 1px solid {'#8292a6' if colorMode == 'dark' else '#596b80'};
+                padding: 4px;
+            }}
+            QMenu::item {{ padding: 7px 24px; min-height: 22px; }}
+            QMenu::item:selected {{
+                background-color: {'#3a4c61' if colorMode == 'dark' else '#dce9f8'};
+                color: {'#ffffff' if colorMode == 'dark' else '#10233c'};
+            }}
+            QMenu::item:disabled {{ color: {'#aeb9c7' if colorMode == 'dark' else '#64748b'}; }}
+        """)
         entries = self.load_pinned_texts()
         if not entries:
             empty_action = menu.addAction(_("No pinned text saved"))
