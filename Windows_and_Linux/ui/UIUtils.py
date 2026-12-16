@@ -1,11 +1,63 @@
 import os
 import sys
+import ctypes
+from ctypes import wintypes
 
 from PySide6 import QtGui, QtCore, QtWidgets
 from PySide6.QtGui import QImage, QPixmap
 
 import darkdetect
 colorMode = 'dark' if darkdetect.isDark() else 'light'
+
+
+def windows_high_contrast_enabled():
+    """Return whether Windows High Contrast is enabled."""
+    if sys.platform != 'win32':
+        return False
+
+    class HighContrast(wintypes.Structure):
+        _fields_ = [
+            ('cbSize', wintypes.UINT),
+            ('dwFlags', wintypes.DWORD),
+            ('lpszDefaultScheme', wintypes.LPWSTR),
+        ]
+
+    settings = HighContrast()
+    settings.cbSize = ctypes.sizeof(settings)
+    try:
+        succeeded = ctypes.windll.user32.SystemParametersInfoW(
+            0x0042, settings.cbSize, ctypes.byref(settings), 0
+        )
+    except (AttributeError, OSError):
+        return False
+    return bool(succeeded and settings.dwFlags & 0x00000001)
+
+
+def popup_palette_colors():
+    """Return legible popup colors, honoring the Windows contrast palette."""
+    if windows_high_contrast_enabled():
+        palette = QtWidgets.QApplication.palette()
+        return {
+            'panel': palette.color(QtGui.QPalette.ColorRole.Window).name(),
+            'text': palette.color(QtGui.QPalette.ColorRole.WindowText).name(),
+            'control': palette.color(QtGui.QPalette.ColorRole.Button).name(),
+            'control_text': palette.color(QtGui.QPalette.ColorRole.ButtonText).name(),
+            'border': palette.color(QtGui.QPalette.ColorRole.WindowText).name(),
+            'hover': palette.color(QtGui.QPalette.ColorRole.Highlight).name(),
+            'hover_text': palette.color(QtGui.QPalette.ColorRole.HighlightedText).name(),
+            'focus': palette.color(QtGui.QPalette.ColorRole.Highlight).name(),
+        }
+    if colorMode == 'dark':
+        return {
+            'panel': '#232d3a', 'text': '#ffffff', 'control': '#263343',
+            'control_text': '#ffffff', 'border': '#8292a6',
+            'hover': '#3a4c61', 'hover_text': '#ffffff', 'focus': '#f4d35e',
+        }
+    return {
+        'panel': '#f7f9fc', 'text': '#172b4d', 'control': '#f7f9fc',
+        'control_text': '#172b4d', 'border': '#596b80',
+        'hover': '#dce9f8', 'hover_text': '#10233c', 'focus': '#17437b',
+    }
 
 
 def resource_path(*parts):
@@ -70,6 +122,17 @@ class ThemeBackground(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, True)
+        if self.is_popup and windows_high_contrast_enabled():
+            palette = QtWidgets.QApplication.palette()
+            painter.setBrush(palette.color(QtGui.QPalette.ColorRole.Window))
+            painter.setPen(QtGui.QPen(
+                palette.color(QtGui.QPalette.ColorRole.WindowText), 2
+            ))
+            painter.drawRoundedRect(
+                QtCore.QRectF(1, 1, self.width() - 2, self.height() - 2),
+                self.border_radius, self.border_radius
+            )
+            return
         if self.theme == 'gradient':
             if self.is_popup:
                 # Keep popup content legible even when the image is missing,
