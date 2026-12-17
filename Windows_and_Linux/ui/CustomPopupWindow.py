@@ -1302,7 +1302,7 @@ class CustomPopupWindow(QtWidgets.QWidget):
             self.button_widgets.append(b)
 
     def rebuild_grid_layout(self, parent_layout=None):
-        """Rebuild the compact horizontal button row and edit controls."""
+        """Rebuild the compact vertical action menu and edit controls."""
         if not parent_layout:
             parent_layout = self.background.layout()
 
@@ -1318,14 +1318,14 @@ class CustomPopupWindow(QtWidgets.QWidget):
 
         self.buttons_host = QWidget()
         self.buttons_host.setStyleSheet("background: transparent;")
-        row_layout = QHBoxLayout(self.buttons_host)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(4)
+        menu_layout = QVBoxLayout(self.buttons_host)
+        menu_layout.setContentsMargins(0, 0, 0, 0)
+        menu_layout.setSpacing(4)
 
-        # Add buttons in a single compact row.
+        # Stack actions vertically so the compact popup reads like a menu.
         for b in self.button_widgets:
-            b.setFixedSize(36, 34)
-            row_layout.addWidget(b)
+            b.setFixedSize(40, 34)
+            menu_layout.addWidget(b)
 
         if not self.edit_mode:
             copy_button = QtWidgets.QToolButton()
@@ -1351,9 +1351,9 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 QToolButton:focus {{ border: 2px solid {colors['focus']}; }}
             """)
             copy_button.clicked.connect(lambda: self.copy_selected_text(copy_button))
-            row_layout.addWidget(copy_button)
+            menu_layout.addWidget(copy_button)
 
-        parent_layout.addWidget(self.buttons_host, alignment=Qt.AlignLeft)
+        parent_layout.addWidget(self.buttons_host, alignment=Qt.AlignLeft | Qt.AlignTop)
         
         # Add New button (only in edit mode)
         if self.edit_mode:

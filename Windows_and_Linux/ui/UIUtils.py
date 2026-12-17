@@ -15,7 +15,7 @@ def windows_high_contrast_enabled():
     if sys.platform != 'win32':
         return False
 
-    class HighContrast(wintypes.Structure):
+    class HighContrast(ctypes.Structure):
         _fields_ = [
             ('cbSize', wintypes.UINT),
             ('dwFlags', wintypes.DWORD),
