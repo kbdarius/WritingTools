@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.UIUtils import ThemeBackground, colorMode, popup_palette_colors, resource_path
-from version import APP_DISPLAY_NAME, APP_VERSION
+from version import APP_DISPLAY_NAME
 
 _ = lambda x: x
 
@@ -858,16 +858,13 @@ class DraggableButton(QtWidgets.QPushButton):
         # Use a dynamic property "hover" (default False)
         self.setProperty("hover", False)
 
-        # Set fixed size (adjust as needed)
-        self.setFixedSize(36, 34)
-
         # Define base style using the dynamic property instead of the :hover pseudo-class
         self.base_style = f"""
             QPushButton {{
                 background-color: {colors['control']};
                 border: 1px solid {colors['border']};
                 border-radius: 8px;
-                padding: 6px 8px;
+                padding: 0px;
                 font-size: 12px;
                 text-align: center;
                 color: {colors['control_text']};
@@ -1009,16 +1006,10 @@ class CustomPopupWindow(QtWidgets.QWidget):
         main_layout.addWidget(self.background)
         
         content_layout = QtWidgets.QVBoxLayout(self.background)
-        # Margin Control
-        content_layout.setContentsMargins(8, 4, 8, 8)
-        content_layout.setSpacing(6)
-        
-        # TOP BAR LAYOUT & STYLE
-        top_bar = QHBoxLayout()
-        top_bar.setContentsMargins(0, 0, 0, 0)
-        top_bar.setSpacing(4)
+        content_layout.setContentsMargins(4, 4, 4, 4)
+        content_layout.setSpacing(2)
+        content_layout.setAlignment(Qt.AlignHCenter)
 
-        # The "Edit"/"Done" button (left), same exact size as close button
         self.edit_button = QPushButton()
         pencil_icon = resource_path(
             'icons',
@@ -1028,7 +1019,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
             self.edit_button.setIcon(QtGui.QIcon(pencil_icon))
         # Reduced size to keep the popup compact.
         self.edit_button.setAccessibleName(_("Edit popup buttons"))
-        self.edit_button.setFixedSize(28, 28)
         self.edit_button.setStyleSheet(f"""
             QPushButton {{
                 background-color: {colors['control']};
@@ -1036,7 +1026,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 border: 1px solid {colors['border']};
                 border-radius: 6px;
                 padding: 0px;
-                margin-top: 1px;
             }}
             QPushButton:hover {{
                 background-color: {colors['hover']};
@@ -1046,7 +1035,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
         """)
         self.edit_button.setToolTip(_("Edit popup buttons or manage pinned text"))
         self.edit_button.clicked.connect(self.show_pencil_menu)
-        top_bar.addWidget(self.edit_button, 0, Qt.AlignLeft)
 
         self.list_button = QPushButton()
         list_icon = resource_path(
@@ -1056,7 +1044,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
         if os.path.exists(list_icon):
             self.list_button.setIcon(QtGui.QIcon(list_icon))
         self.list_button.setAccessibleName(_("Choose pinned text to paste"))
-        self.list_button.setFixedSize(28, 28)
         self.list_button.setStyleSheet(f"""
             QPushButton {{
                 background-color: {colors['control']};
@@ -1072,7 +1059,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
         """)
         self.list_button.setToolTip(_("Choose pinned text to paste"))
         self.list_button.clicked.connect(self.show_pinned_text_picker)
-        top_bar.addWidget(self.list_button, 0, Qt.AlignLeft)
 
         # The label "Drag to rearrange" (BOLD as requested)
         self.drag_label = QLabel("Drag to rearrange")
@@ -1087,21 +1073,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
         self.drag_label.setAlignment(Qt.AlignCenter)
         self.drag_label.hide()
         # Do not let the hidden drag label consume toolbar space in normal mode.
-        top_bar.addWidget(self.drag_label, 0, Qt.AlignVCenter | Qt.AlignHCenter)
-
-        version_label = QLabel(f"v{APP_VERSION}")
-        version_label.setStyleSheet(f"""
-            color: {colors['text']};
-            background-color: {colors['panel']};
-            border: 1px solid {colors['border']};
-            border-radius: 4px;
-            font-size: 9px;
-            font-weight: bold;
-            padding-top: 1px;
-            padding-right: 4px;
-        """)
-        version_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        top_bar.addWidget(version_label, 0, Qt.AlignVCenter | Qt.AlignRight)
 
         # The "Reset" button (edit-mode only).
         self.reset_button = QPushButton()
@@ -1113,7 +1084,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
             self.reset_button.setIcon(QtGui.QIcon(reset_icon_path))
         self.reset_button.setText("")
         self.reset_button.setAccessibleName(_("Reset popup buttons to defaults"))
-        self.reset_button.setFixedSize(28, 28)
         self.reset_button.setStyleSheet(f"""
             QPushButton {{
                 background-color: {colors['control']};
@@ -1129,12 +1099,13 @@ class CustomPopupWindow(QtWidgets.QWidget):
         """)
         self.reset_button.clicked.connect(self.on_reset_clicked)
         self.reset_button.hide()
-        top_bar.addWidget(self.reset_button, 0, Qt.AlignRight)
 
         # Close button block:
-        self.close_button = QPushButton("×")
+        self.close_button = QPushButton()
+        self.close_button.setIcon(self.style().standardIcon(
+            QtWidgets.QStyle.StandardPixmap.SP_TitleBarCloseButton
+        ))
         self.close_button.setAccessibleName(_("Close popup"))
-        self.close_button.setFixedSize(28, 28)
         self.close_button.setStyleSheet(f"""
             QPushButton {{
                 background-color: {colors['control']};
@@ -1151,12 +1122,22 @@ class CustomPopupWindow(QtWidgets.QWidget):
             QPushButton:focus {{ border: 2px solid {colors['focus']}; }}
         """)
         self.close_button.clicked.connect(self.close)
-        top_bar.addStretch(1)
-        top_bar.addWidget(self.close_button, 0, Qt.AlignRight)
-        self.toolbar_layout = top_bar
-        content_layout.addLayout(top_bar)
 
-        
+        self.close_button.setToolTip(f"{_('Close popup')} ({APP_DISPLAY_NAME})")
+        for control in (self.edit_button, self.list_button, self.reset_button, self.close_button):
+            control.setFixedSize(24, 24)
+            control.setIconSize(QtCore.QSize(14, 14))
+
+        # Keep the action slot in the same place even after drag or edit rebuilds.
+        content_layout.addWidget(self.edit_button, 0, Qt.AlignHCenter)
+        content_layout.addWidget(self.list_button, 0, Qt.AlignHCenter)
+        content_layout.addWidget(self.drag_label, 0, Qt.AlignHCenter)
+        content_layout.addWidget(self.reset_button, 0, Qt.AlignHCenter)
+        self.toolbar_layout = QVBoxLayout()
+        self.toolbar_layout.setSpacing(2)
+        content_layout.addLayout(self.toolbar_layout)
+        content_layout.addWidget(self.close_button, 0, Qt.AlignHCenter)
+
         # Input area (hidden in edit mode)
         self.input_area = QWidget()
         self.has_custom_prompt = bool(self.app.config.get("show_custom_prompt_box", False)) and "Custom" in self.load_options()
@@ -1205,7 +1186,7 @@ class CustomPopupWindow(QtWidgets.QWidget):
         self.input_area.setVisible(self.has_custom_prompt)
 
         self.build_buttons_list()
-        self.rebuild_grid_layout(self.toolbar_layout)
+        self.rebuild_grid_layout()
         self.adjustSize()
 
         # show update notice if applicable
@@ -1276,7 +1257,8 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 continue
             b = DraggableButton(self, k, k)
             b.setText("")
-            b.setIconSize(QtCore.QSize(18, 18))
+            b.setAccessibleName(k)
+            b.setIconSize(QtCore.QSize(14, 14))
             b.setToolTip(k)
             if v.get("icon") == "builtin:speaker":
                 b.setIcon(self.style().standardIcon(
@@ -1301,10 +1283,9 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 b.clicked.connect(partial(self.on_generic_instruction, k))
             self.button_widgets.append(b)
 
-    def rebuild_grid_layout(self, parent_layout=None):
+    def rebuild_grid_layout(self):
         """Rebuild the compact vertical action menu and edit controls."""
-        if not parent_layout:
-            parent_layout = self.background.layout()
+        parent_layout = self.toolbar_layout
 
         if self.buttons_host is not None:
             parent_layout.removeWidget(self.buttons_host)
@@ -1320,11 +1301,11 @@ class CustomPopupWindow(QtWidgets.QWidget):
         self.buttons_host.setStyleSheet("background: transparent;")
         menu_layout = QVBoxLayout(self.buttons_host)
         menu_layout.setContentsMargins(0, 0, 0, 0)
-        menu_layout.setSpacing(4)
+        menu_layout.setSpacing(2)
 
         # Stack actions vertically so the compact popup reads like a menu.
         for b in self.button_widgets:
-            b.setFixedSize(40, 34)
+            b.setFixedSize(52 if self.edit_mode else 24, 34 if self.edit_mode else 24)
             menu_layout.addWidget(b)
 
         if not self.edit_mode:
@@ -1335,10 +1316,10 @@ class CustomPopupWindow(QtWidgets.QWidget):
             )
             if os.path.exists(copy_icon):
                 copy_button.setIcon(QtGui.QIcon(copy_icon))
-            copy_button.setIconSize(QtCore.QSize(18, 18))
+            copy_button.setIconSize(QtCore.QSize(14, 14))
             copy_button.setToolTip(_("Copy selected text"))
             copy_button.setAccessibleName(_("Copy selected text"))
-            copy_button.setFixedSize(30, 30)
+            copy_button.setFixedSize(24, 24)
             colors = self.popup_colors
             copy_button.setStyleSheet(f"""
                 QToolButton {{
@@ -1353,7 +1334,7 @@ class CustomPopupWindow(QtWidgets.QWidget):
             copy_button.clicked.connect(lambda: self.copy_selected_text(copy_button))
             menu_layout.addWidget(copy_button)
 
-        parent_layout.addWidget(self.buttons_host, alignment=Qt.AlignLeft | Qt.AlignTop)
+        parent_layout.addWidget(self.buttons_host, alignment=Qt.AlignHCenter)
         
         # Add New button (only in edit mode)
         if self.edit_mode:
@@ -1374,7 +1355,7 @@ class CustomPopupWindow(QtWidgets.QWidget):
                 }}
             """)
             self.add_button.clicked.connect(self.add_new_button_clicked)
-            parent_layout.addWidget(self.add_button, alignment=Qt.AlignLeft)
+            parent_layout.addWidget(self.add_button, alignment=Qt.AlignHCenter)
 
         self.adjustSize()
 
@@ -1384,9 +1365,9 @@ class CustomPopupWindow(QtWidgets.QWidget):
         if text:
             QtWidgets.QApplication.clipboard().setText(text)
             if button is not None:
-                button.setIconSize(QtCore.QSize(28, 28))
+                button.setIconSize(QtCore.QSize(16, 16))
                 button.setToolTip(_("Copied"))
-                QtCore.QTimer.singleShot(180, lambda: button.setIconSize(QtCore.QSize(20, 20)))
+                QtCore.QTimer.singleShot(180, lambda: button.setIconSize(QtCore.QSize(14, 14)))
                 QtCore.QTimer.singleShot(1200, lambda: button.setToolTip(_("Copy selected text")))
 
     def add_edit_delete_icons(self, btn):
@@ -1455,20 +1436,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
         if self.edit_mode:
             # Switch to edit mode:
             icon_name = "check"
-            # No text, just the check icon, a bit bigger:
-            self.edit_button.setText("")
-            self.edit_button.setFixedSize(36, 36)
-            self.edit_button.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: transparent;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 0px;
-                }}
-                QPushButton:hover {{
-                    background-color: {'#333' if colorMode=='dark' else '#ebebeb'};
-                }}
-            """)
             # Hide close, show reset button & drag label
             self.close_button.hide()
             self.reset_button.show()
@@ -1478,7 +1445,6 @@ class CustomPopupWindow(QtWidgets.QWidget):
             # Switch back to normal (non-edit) mode:
             icon_name = "pencil"
             self.edit_button.setText("")
-            self.edit_button.setFixedSize(22, 22)  # Return to normal size
             # Show close, hide reset & drag label
             self.close_button.show()
             self.reset_button.hide()
@@ -1518,12 +1484,13 @@ class CustomPopupWindow(QtWidgets.QWidget):
                     btn.icon_container.deleteLater()
                     btn.icon_container = None
             else:
+                btn.setFixedSize(52, 34)
                 self.add_edit_delete_icons(btn)
 
             btn.setStyleSheet(btn.base_style)
 
         # Rebuild grid layout
-        self.rebuild_grid_layout(self.toolbar_layout)
+        self.rebuild_grid_layout()
         self.adjustSize()
 
     def show_pinned_text_library(self):
